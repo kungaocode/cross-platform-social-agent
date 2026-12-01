@@ -14,6 +14,17 @@ import uuid
 
 
 WEIGHTS = {"recent": (1.0, 3.0), "long": (2.0, 90.0), "core": (4.0, None)}
+_QUESTION = re.compile(r'[?？]\s*$|(?:吗|呢|么)[。！!]?$')
+_TIME_REFERENCE = re.compile(
+    r'今天|今晚|明天|明早|明晚|后天|昨天|刚才|刚刚|现在|目前|临时|这次|下次|'
+    r'(?:本|这|下|上)(?:周|个月|星期)|(?:定于|截止|预约|到期|将于)')
+_PERSONAL_FEATURE = re.compile(
+    r'^(?:我(?:不?喜欢|最爱|习惯|偏爱|常用|叫(?!了|车|外卖)|姓|过敏|对.{1,20}过敏|'
+    r'的(?:名字|姓名|昵称|小名|称呼|生日|偏好|习惯|过敏原))|(?:请)?(?:叫|喊|称呼)我)')
+_NAMED_ALIAS = re.compile(
+    r'^[\u3400-\u9fffA-Za-z0-9_·]{2,24}(?:也?可以叫|可叫|也叫|又叫|'
+    r'的?(?:昵称|小名|别名|简称)(?:是|为|叫|[：:]))'
+    r'[\u3400-\u9fffA-Za-z0-9_·]{1,24}[。！!]?$')
 
 
 def tokens(text):
@@ -29,11 +40,26 @@ def strength(tier, importance, repeats, age_days):
     return weight * importance * (1 + math.log2(max(1, repeats))) * decay
 
 
+def is_user_question(text):
+    return bool(_QUESTION.search(text))
+
+
+def has_time_reference(text):
+    return bool(_TIME_REFERENCE.search(text))
+
+
+def is_stable_feature(text):
+    statement = re.sub(r'^(?:@\S+\s+)+', '', text.strip())
+    if is_user_question(statement) or has_time_reference(statement):
+        return False
+    return bool(_PERSONAL_FEATURE.match(statement) or _NAMED_ALIAS.fullmatch(statement))
+
+
 def classify_statement(text):
     statement = re.sub(r'^(?:@\S+\s+)+', '', text)
     if re.match(r'^(?:请(?:你|帮我)?记住|记住[：:]|不要忘记|长期记住)', statement):
         return 'core', 1.0
-    if re.match(r'^(?:我喜欢|我不喜欢|我习惯|我叫|我的名字|我的生日|我过敏)', statement):
+    if re.match(r'^(?:我喜欢|我不喜欢|我习惯|我叫|我的名字|我的生日|我过敏)', statement) or is_stable_feature(statement):
         return 'long', .75
     return 'recent', .35
 

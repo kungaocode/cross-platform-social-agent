@@ -41,6 +41,29 @@ events also follow `group_multimodal_global`. PDF files are limited to 150 MiB,
 other documents to 30 MiB; a message may contain up to two attachments.
 Office visual analysis requires LibreOffice on PATH.
 
+## 共享记忆混合检索
+
+给已有共享库增加向量索引时，在项目根目录执行以下两条命令。
+
+```powershell
+python -m pip install -r requirements-memory.txt
+python run_agent_memory.py index-vectors
+```
+
+把共用 `config.json` 的 `runtime.agent_memory_vector_enabled` 设为 `true`，再重启使用该配置的服务。第一次建索引时会下载约 235 MB 的多语言 MiniLM 模型，之后聊天和后台索引只读取当前系统用户的本地模型缓存。记忆正文和查询在本机计算向量。
+
+关键词与向量的候选合并后，按已有的层级、重要性、提及次数和时间衰减排序，两路都命中的记录会获得更高的相关度。公共会话可见范围、显式身份关联和时效过滤适用于两路。长记录按片段匹配，保留原始发言和来源。
+
+新记忆由后台定时补建向量，每轮最多处理 32 条。可用 `python run_agent_memory.py stats` 查看索引数和待处理条数，也可以随时重跑 `index-vectors` 补齐索引。模型或索引暂不可用时会使用关键词检索。默认余弦阈值为 `0.5`，可通过 `runtime.agent_memory_vector_min_similarity` 调整。
+
+## 共享记忆容量
+
+`runtime.agent_memory_max_gib` 默认是 50，按共享 SQLite 主文件计量。关键词和向量索引占用同一份容量。SQLite 为写入保留临时 WAL 日志，检查点过后会复用或截断日志。
+
+已用页数接近上限的 98% 时，后台分批整理。先无损压缩至少 90 天前的长期记忆，再把稳定称呼、偏好、习惯和可识别的长期约定等短期事实提为长期。同一会话、同一发言来源的重复文本会合并，保留较新的原文和出现次数。容量仍紧张时，先淘汰问候、过期或时效性强的内容等低价值记忆，再淘汰普通记录。核心记忆和稳定事实保留优先级最高。
+
+整理释放的页可用于后续写入。旧版库会在内部复用这些页，新的共享库也会逐步归还空闲页。`python run_agent_memory.py stats` 的 `storage` 字段显示容量上限、已用和可复用空间、压缩条数以及已淘汰或合并的条数。
+
 ## Douyin API setup
 
 The initializer creates an inactive API configuration from

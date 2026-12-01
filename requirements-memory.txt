@@ -1,0 +1,2 @@
+# Optional offline inference for shared semantic memory. The model is cached separately.
+fastembed==0.9.1

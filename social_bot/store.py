@@ -5,6 +5,8 @@ import threading
 from pathlib import Path
 
 from .memory import MemoryMixin
+from .memory_retention import DEFAULT_MAX_GIB
+from .memory_vectors import DEFAULT_MIN_SIMILARITY
 from .reply_jobs import ReplyJobs
 from .agent_replica import AgentReplicaMixin
 
@@ -17,7 +19,9 @@ class ConversationStore(AgentReplicaMixin,MemoryMixin,ReplyJobs):
     多个群同时来消息就会并发调用到这里，因此所有数据库操作都必须经过同一把内部锁。
     """
 
-    def __init__(self, database_path: str | Path, *, agent_memory_path=None, account_id='default', agent_retry_seconds=0) -> None:
+    def __init__(self, database_path: str | Path, *, agent_memory_path=None, account_id='default', agent_retry_seconds=0,
+                 agent_memory_vector_enabled=False, agent_memory_vector_min_similarity=DEFAULT_MIN_SIMILARITY,
+                 agent_memory_max_gib=DEFAULT_MAX_GIB) -> None:
         path = Path(database_path)
         self.database_path = path.expanduser().resolve()
         self._init_agent_replica()
@@ -61,7 +65,8 @@ class ConversationStore(AgentReplicaMixin,MemoryMixin,ReplyJobs):
 
         self.init_memory()
         self.init_reply_jobs()
-        self.configure_agent_memory(agent_memory_path,account=account_id)
+        self.configure_agent_memory(agent_memory_path, account=account_id, vector_enabled=agent_memory_vector_enabled,
+                                    vector_min_similarity=agent_memory_vector_min_similarity, max_gib=agent_memory_max_gib)
         self.start_agent_retry(agent_retry_seconds)
 
     @classmethod
@@ -69,7 +74,10 @@ class ConversationStore(AgentReplicaMixin,MemoryMixin,ReplyJobs):
         return cls(database_path or runtime.database_path,
                    agent_memory_path=getattr(runtime,'agent_memory_path','') if getattr(runtime,'agent_memory_enabled',False) else None,
                    account_id=account_id or getattr(runtime,'memory_account_id','default'),
-                   agent_retry_seconds=getattr(runtime,'agent_memory_retry_seconds',30))
+                   agent_retry_seconds=getattr(runtime,'agent_memory_retry_seconds',30),
+                   agent_memory_vector_enabled=getattr(runtime, 'agent_memory_vector_enabled', False),
+                   agent_memory_vector_min_similarity=getattr(runtime, 'agent_memory_vector_min_similarity', DEFAULT_MIN_SIMILARITY),
+                   agent_memory_max_gib=getattr(runtime, 'agent_memory_max_gib', DEFAULT_MAX_GIB))
 
     def has_message(self, message_id: str | None, session_id: str | None = None) -> bool:
         if not message_id:

@@ -73,6 +73,7 @@ def check_memory(config_path):
         hub = _readonly(shared)
         try:
             integrity = hub.execute('PRAGMA quick_check').fetchone()[0]
+            has_pruned = hub.execute("SELECT 1 FROM sqlite_schema WHERE name='agent_pruned' AND type='table'").fetchone()
             result['shared'] = dict(integrity=integrity,
                 events=hub.execute('SELECT COUNT(*) FROM agent_events').fetchone()[0],
                 platforms=dict(hub.execute('SELECT platform,COUNT(*) FROM agent_events GROUP BY platform')),
@@ -110,8 +111,12 @@ def check_memory(config_path):
                     continue
                 meta = dict(db.execute('SELECT key,value FROM agent_replica_meta'))
                 db.execute('ATTACH DATABASE ? AS shared', (shared.as_uri()+'?mode=ro',))
-                source['missing_shared_events'] = db.execute('''SELECT COUNT(*) FROM messages m
-                    WHERE NOT EXISTS (SELECT 1 FROM shared.agent_events e WHERE e.event_key=? || m.id)''',
+                pruned_filter = ''' AND NOT EXISTS
+                    (SELECT 1 FROM shared.agent_pruned p WHERE p.event_key=m.event_key)''' if has_pruned else ''
+                source['missing_shared_events'] = db.execute('''WITH expected AS
+                    (SELECT ? || id AS event_key FROM messages)
+                    SELECT COUNT(*) FROM expected m
+                    WHERE NOT EXISTS (SELECT 1 FROM shared.agent_events e WHERE e.event_key=m.event_key)''' + pruned_filter,
                     (meta['source_id']+':message:',)).fetchone()[0]
                 if source['missing_shared_events']:
                     warnings.append(path.name+':messages_not_in_shared_memory')

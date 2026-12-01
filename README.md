@@ -100,7 +100,7 @@ Fixed acknowledgements, video interpretations and completion notices also have t
 
 In deep mode, individual claims refer to collected evidence IDs. A separate review step checks those claims against the sources and can request additional observations around uncertain timestamps within a retry budget. Unresolved conclusions are withheld from that mode's automatic-comment path. The same model may perform drafting and review; a separate review call does not guarantee correctness. Light mode has its own policy and does not inherit this review result.
 
-**Memory across terminals.** Platform databases preserve local history, routing and delivery state. A durable synchronization path feeds one shared agent memory database. Retrieval selects relevant records by query, source, time and recent/long/core priority instead of attaching the entire archive to every request. Explicit identity linking keeps different people distinct until there is a reliable association. Current retrieval uses indexed lexical matching and rules; it is not vector memory or perfect recall.
+**Memory across terminals.** Platform databases preserve local history, routing and delivery state. A durable synchronization path feeds one shared agent memory database. Retrieval selects relevant records by query, source, time and recent/long/core priority. Explicit identity links associate accounts across platforms. Optional hybrid recall adds local vector similarity to keyword search, so a paraphrased question can surface the original memory. See the [configuration guide](docs/configuration.md#共享记忆混合检索).
 
 | Memory tier | Intended use | Retention and retrieval behavior |
 | --- | --- | --- |
@@ -268,7 +268,7 @@ Use accounts and automation permissions you control. Platform restrictions and m
 
 深度模式要求逐条结论引用采集证据的编号，再由单独的复核步骤对照来源检查；存在疑点时，可在重试预算内围绕相应时间点补采。未解决的结论不会进入该模式的自动评论流程。起草和复核可能使用同一个模型，单独复核不保证结论一定正确；轻读模式使用独立策略，不自动具备这一复核结果。
 
-**多终端共享记忆。** 平台数据库保留本地会话、路由和投递记录，通过持久同步链路把经历写入同一个智能体记忆库。召回按问题相关性、时间和近期/长期/核心层级筛选资料，而不是每次把整个库塞给模型。跨平台身份需要可靠关联，不会仅凭同名认定是同一个人。当前使用索引匹配和规则排序，尚不是向量记忆或保证永不遗忘的系统。
+**多终端共享记忆。** 平台数据库保留本地会话、路由和投递记录，通过持久同步链路把经历写入同一个智能体记忆库。召回按问题相关性、时间和近期/长期/核心层级筛选资料，跨平台身份通过显式关联确认。共享库支持可选的混合检索，结合关键词匹配和本地向量相似度，帮助换一种说法后仍找到原记忆。见[配置说明](docs/configuration.md#共享记忆混合检索)。
 
 | 记忆层级 | 主要用途 | 保留和召回方式 |
 | --- | --- | --- |

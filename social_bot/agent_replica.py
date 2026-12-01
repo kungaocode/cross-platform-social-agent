@@ -12,6 +12,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .agent_memory import AgentMemory
+from .memory_retention import DEFAULT_MAX_GIB, is_sqlite_full
+from .memory_vectors import DEFAULT_MIN_SIMILARITY
 
 LOGGER = logging.getLogger(__name__)
 
@@ -27,18 +29,26 @@ class AgentReplicaMixin:
         self._agent_retry_thread = None
 
     def start_agent_retry(self, seconds):
-        if self.agent_memory is None or seconds <= 0 or self._agent_retry_thread is not None:
+        if self.agent_memory is None or self._agent_retry_thread is not None:
+            return
+        if seconds <= 0 and not self.agent_memory.vector_enabled:
             return
         self._agent_retry_stop.clear()
 
         def retry():
-            while not self._agent_retry_stop.wait(seconds):
+            while not self._agent_retry_stop.wait(seconds if seconds > 0 else 30):
                 try:
-                    # Bound each pass so closing a busy store can stop between batches.
-                    self.flush_agent_memory(max_batches=1)
+                    self.agent_memory.maintain_capacity()
                 except Exception as exc:
-                    self._agent_last_error = type(exc).__name__
-                    LOGGER.warning('共享记忆定时补同步失败，待办仍保留，错误类型=%s',self._agent_last_error)
+                    LOGGER.warning('共享记忆容量整理暂缓，错误类型=%s', type(exc).__name__)
+                if seconds > 0:
+                    try:
+                        # Bound each pass so closing a busy store can stop between batches.
+                        self.flush_agent_memory(max_batches=1)
+                    except Exception as exc:
+                        self._agent_last_error = type(exc).__name__
+                        LOGGER.warning('共享记忆定时补同步失败，待办仍保留，错误类型=%s',self._agent_last_error)
+                self.agent_memory.refresh_vector_index()
 
         self._agent_retry_thread = threading.Thread(target=retry, name='agent-memory-retry', daemon=True)
         self._agent_retry_thread.start()
@@ -51,12 +61,15 @@ class AgentReplicaMixin:
             worker.join()
         self._agent_retry_thread = None
 
-    def configure_agent_memory(self, path, *, account='default', backfill=True):
+    def configure_agent_memory(self, path, *, account='default', backfill=True,
+                               vector_enabled=False, vector_min_similarity=DEFAULT_MIN_SIMILARITY,
+                               max_gib=DEFAULT_MAX_GIB):
         if not path:
             return
         if Path(path).expanduser().resolve() == self.database_path:
             raise ValueError('共享记忆库不能与平台传输数据库使用同一路径')
-        self.agent_memory = AgentMemory(path)
+        self.agent_memory = AgentMemory(path, vector_enabled=vector_enabled,
+                                        vector_min_similarity=vector_min_similarity, max_gib=max_gib)
         with self._lock, self.connection:
             self.connection.executescript('''
                 CREATE TABLE IF NOT EXISTS agent_replica_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -163,6 +176,9 @@ class AgentReplicaMixin:
                 try:
                     self.agent_memory.publish([json.loads(raw) for _,raw in rows])
                 except Exception as exc:
+                    if is_sqlite_full(exc) and len(rows) > 1:
+                        limit = len(rows) // 2
+                        continue
                     self._agent_last_error = type(exc).__name__
                     with self._lock,self.connection:
                         self.connection.executemany('UPDATE agent_outbox SET error=? WHERE id=?',[(self._agent_last_error,i) for i,_ in rows])

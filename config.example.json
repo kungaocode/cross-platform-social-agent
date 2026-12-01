@@ -89,6 +89,9 @@
     "agent_memory_enabled": true,
     "agent_memory_path": "data/memory/current/agent-memory.sqlite3",
     "agent_memory_retry_seconds": 30,
+    "agent_memory_max_gib": 50,
+    "agent_memory_vector_enabled": false,
+    "agent_memory_vector_min_similarity": 0.5,
     "memory_account_id": "default"
   },
   "moments": {

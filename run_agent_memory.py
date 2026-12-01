@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -10,6 +11,9 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from social_bot.agent_memory import AgentMemory
+from social_bot.memory_retention import DEFAULT_MAX_GIB
+from social_bot.memory_vectors import load_embedding_model
+from social_bot.settings import memory_max_gib, memory_vector_settings
 from social_bot.store import ConversationStore
 from social_bot.modules.memory_recall import MemoryRecallModule
 
@@ -43,12 +47,13 @@ def active_sources(config_path):
     return sorted(p for p in paths if p.is_file())
 
 
-def sync_sources(sources, shared):
+def sync_sources(sources, shared, *, max_gib=DEFAULT_MAX_GIB):
     result=[]
     for path in sources:
         if path.resolve()==shared.resolve():
             continue
-        store=ConversationStore(path,agent_memory_path=shared,account_id=account_for(path))
+        store=ConversationStore(path,agent_memory_path=shared,account_id=account_for(path),
+                                agent_memory_max_gib=max_gib)
         try:
             store.drain()
             store.flush_agent_memory()
@@ -70,6 +75,7 @@ def write_json(path, data):
 def enable(config_path, shared=None):
     config_path=Path(config_path).resolve()
     raw=json.loads(config_path.read_text(encoding='utf-8-sig'))
+    max_gib=memory_max_gib(raw['runtime'])
     sources=active_sources(config_path)
     primary=Path(raw['runtime']['database_path'])
     if not primary.is_absolute():
@@ -94,10 +100,10 @@ def enable(config_path, shared=None):
                 raise RuntimeError('记忆备份完整性检查失败')
         finally:
             source.close();target.close()
-    hub=AgentMemory(shared)
+    hub=AgentMemory(shared, max_gib=max_gib)
     try:
         hub.stats()
-        synced=sync_sources(sources,shared)
+        synced=sync_sources(sources,shared,max_gib=max_gib)
         raw['runtime'].update(agent_memory_enabled=True,agent_memory_path=shared.as_posix(),memory_account_id=raw['runtime'].get('memory_account_id','default'))
         try:
             write_json(config_path,raw)
@@ -120,7 +126,7 @@ def main():
     if hasattr(sys.stdout,'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command',choices=['enable','stats','health','sync','recall','link','unlink','identities','endpoints','pin'])
+    parser.add_argument('command',choices=['enable','stats','health','sync','index-vectors','recall','link','unlink','identities','endpoints','pin'])
     parser.add_argument('--config',type=Path,default=ROOT/'config.json')
     parser.add_argument('--shared-database',type=Path)
     parser.add_argument('--database',type=Path,action='append')
@@ -139,14 +145,34 @@ def main():
     elif args.command=='enable':
         result=enable(config,args.shared_database)
     else:
-        raw=json.loads(config.read_text(encoding='utf-8-sig'))
-        path=args.shared_database or raw['runtime'].get('agent_memory_path')
+        runtime=json.loads(config.read_text(encoding='utf-8-sig'))['runtime']
+        configured_path=runtime.get('agent_memory_path')
+        path=args.shared_database or (config.parent / Path(configured_path).expanduser() if configured_path else None)
         if not path:
             parser.error('尚未配置共享记忆库，先运行 enable')
-        hub=AgentMemory(path)
+        path=path.expanduser().resolve()
+        vector_enabled, min_similarity = memory_vector_settings(runtime)
+        max_gib = memory_max_gib(runtime)
+        if args.command=='index-vectors' and not path.is_file():
+            parser.error('共享记忆库不存在')
+        hub=AgentMemory(path, vector_enabled=vector_enabled or args.command=='index-vectors',
+                        vector_min_similarity=min_similarity, max_gib=max_gib)
         try:
             if args.command=='sync':
-                result=dict(sources=sync_sources(args.database or active_sources(config),Path(path)),shared=hub.stats())
+                result=dict(sources=sync_sources(args.database or active_sources(config),Path(path),max_gib=max_gib),
+                            shared=hub.stats())
+            elif args.command=='index-vectors':
+                # The model is public. Do not use a saved Hugging Face login for this download.
+                os.environ.setdefault('HF_HUB_DISABLE_IMPLICIT_TOKEN', '1')
+                try:
+                    load_embedding_model(download=True)
+                except ImportError:
+                    parser.exit(1, '向量依赖不可用，请运行 python -m pip install -r requirements-memory.txt\n')
+                except Exception as exc:
+                    parser.exit(1, f'本地向量模型加载失败（{type(exc).__name__}）\n')
+                while hub.index_vectors():
+                    pass
+                result=hub.stats()
             elif args.command=='recall':
                 result=MemoryRecallModule(hub,current=dict(platform=args.platform,account=args.account,sender_id=args.sender)).recall(args.query,time_range=args.time_range)
             elif args.command in {'link','unlink'}:

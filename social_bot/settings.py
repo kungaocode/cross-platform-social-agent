@@ -5,6 +5,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .memory_retention import DEFAULT_MAX_GIB, MAX_SQLITE_GIB
+from .memory_vectors import DEFAULT_MIN_SIMILARITY
+
 
 @dataclass(frozen=True)
 class DeepSeekSettings:
@@ -77,6 +80,9 @@ class RuntimeSettings:
     agent_memory_enabled: bool = False
     agent_memory_path: str = ""
     agent_memory_retry_seconds: int = 30
+    agent_memory_max_gib: float = DEFAULT_MAX_GIB
+    agent_memory_vector_enabled: bool = False
+    agent_memory_vector_min_similarity: float = DEFAULT_MIN_SIMILARITY
     memory_account_id: str = "default"
     wechat_group_memory_enabled: bool = False
     max_context_messages: int = 12
@@ -260,6 +266,23 @@ def _read_audio_credentials(api_file: Path) -> tuple[str, str]:
     return (max(keys, key=len) if keys else ""), endpoint
 
 
+def memory_vector_settings(runtime):
+    enabled = runtime.get('agent_memory_vector_enabled', False)
+    if not isinstance(enabled, bool):
+        raise ValueError('runtime.agent_memory_vector_enabled 必须是布尔值')
+    min_similarity = runtime.get('agent_memory_vector_min_similarity', DEFAULT_MIN_SIMILARITY)
+    if type(min_similarity) not in (int, float) or not 0 < min_similarity < 1:
+        raise ValueError('runtime.agent_memory_vector_min_similarity 必须是 0 和 1 之间的数字')
+    return enabled, float(min_similarity)
+
+
+def memory_max_gib(runtime):
+    value = runtime.get('agent_memory_max_gib', DEFAULT_MAX_GIB)
+    if type(value) not in (int, float) or not 0 < value <= MAX_SQLITE_GIB:
+        raise ValueError('runtime.agent_memory_max_gib 须为大于 0 且不超过 SQLite 文件大小上限的数字')
+    return value
+
+
 def load_settings(config_path: str | Path = "config.json") -> AppSettings:
     path = Path(config_path)
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -387,11 +410,15 @@ def load_settings(config_path: str | Path = "config.json") -> AppSettings:
     agent_retry = runtime_raw.get('agent_memory_retry_seconds', 30)
     if type(agent_retry) is not int or not 0 <= agent_retry <= 3600:
         raise ValueError('runtime.agent_memory_retry_seconds 必须是 0～3600 的整数，0 表示关闭定时补同步')
+    vector_enabled, vector_min_similarity = memory_vector_settings(runtime_raw)
     runtime = RuntimeSettings(
         database_path=str(runtime_raw.get("database_path", "data/bot.sqlite3")),
         agent_memory_enabled=agent_enabled,
         agent_memory_path=agent_path,
         agent_memory_retry_seconds=agent_retry,
+        agent_memory_max_gib=memory_max_gib(runtime_raw),
+        agent_memory_vector_enabled=vector_enabled,
+        agent_memory_vector_min_similarity=vector_min_similarity,
         memory_account_id=str(runtime_raw.get('memory_account_id','default')),
         wechat_group_memory_enabled=bool(runtime_raw.get("wechat_group_memory_enabled", False)),
         max_context_messages=max(1, int(runtime_raw.get("max_context_messages", 12))),

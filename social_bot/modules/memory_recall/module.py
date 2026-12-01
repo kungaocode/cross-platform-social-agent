@@ -138,13 +138,14 @@ class MemoryRecallModule:
             if item['kind'] in {'assistant_generated','episode'} and source['role']=='assistant':
                 category='历史生成，送达:'+source['delivery']
             name=source['sender_name'] or source['sender_id']
-            excerpt=self._excerpt(item['content'],expanded)
+            semantic_excerpt=item.get('semantic_excerpt')
+            excerpt=semantic_excerpt or self._excerpt(item['content'],expanded)
             label='当前本人' if item.get('same_person') else '独立发言人'
             line=f"- {category}｜{source['platform']}｜{name[:60]}（{label}）｜{source['time'][:10]}：{excerpt}\n"
             if item['kind'] == 'video_observation':
                 try:
                     evidence = json.loads(item['content'])
-                    excerpt = self._excerpt(str(evidence.get('text', item['content'])), expanded)
+                    excerpt = semantic_excerpt or self._excerpt(str(evidence.get('text', item['content'])), expanded)
                 except (ValueError, TypeError, AttributeError):
                     pass
                 start, end = source.get('coverage_start_seconds'), source.get('coverage_end_seconds')
@@ -162,7 +163,7 @@ class MemoryRecallModule:
                 ids.append(item['id'])
         result=dict(success=True,memory_hint=(heading+''.join(lines)) if lines else '',used_ids=ids,
                     candidates_examined=data['candidates_examined'],universe_size=data['universe_size'],
-                    time_range=time_range,items_used=len(lines))
+                    vector_candidates=data.get('vector_candidates',0),time_range=time_range,items_used=len(lines))
         self._cache[key]=result
         return result
 
